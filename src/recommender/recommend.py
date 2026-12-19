@@ -17,7 +17,8 @@ import numpy as np
 
 
 class Recommender:
-    def __init__(self, mu, item_bias, item_factors, movie_ids, rating_counts, titles, genres, reg=0.1):
+    def __init__(self, mu, item_bias, item_factors, movie_ids, rating_counts, titles, genres, reg=0.1,
+                 popularity_weight=0.0):
         self.mu = float(mu)
         self.bi = np.asarray(item_bias, dtype=np.float32)
         self.Q = np.asarray(item_factors, dtype=np.float32)
@@ -26,6 +27,7 @@ class Recommender:
         self.titles = list(titles)
         self.genres = list(genres)
         self.reg = reg
+        self.popularity_weight = float(popularity_weight)
         self.index = {int(m): i for i, m in enumerate(self.movie_ids)}
         norms = np.linalg.norm(self.Q, axis=1, keepdims=True)
         self.Q_unit = self.Q / np.maximum(norms, 1e-8)
@@ -34,7 +36,7 @@ class Recommender:
     # ---------- building, saving, loading ----------
 
     @classmethod
-    def from_model(cls, model, train, movies: dict[int, dict]) -> "Recommender":
+    def from_model(cls, model, train, movies: dict[int, dict], popularity_weight: float = 0.0) -> "Recommender":
         movie_ids = train.movie_ids
         info = [movies.get(int(m), {"title": f"Movie {m}", "genres": []}) for m in movie_ids]
         return cls(
@@ -46,6 +48,7 @@ class Recommender:
             [m["title"] for m in info],
             ["|".join(m["genres"]) for m in info],
             reg=model.reg * 2,
+            popularity_weight=popularity_weight,
         )
 
     def save(self, path: str | Path) -> None:
@@ -59,6 +62,7 @@ class Recommender:
             titles=np.array(self.titles),
             genres=np.array(self.genres),
             reg=self.reg,
+            popularity_weight=self.popularity_weight,
         )
 
     @classmethod
@@ -73,6 +77,7 @@ class Recommender:
                 z["titles"].tolist(),
                 z["genres"].tolist(),
                 reg=float(z["reg"]),
+                popularity_weight=float(z["popularity_weight"]) if "popularity_weight" in z else 0.0,
             )
 
     # ---------- queries ----------
@@ -123,13 +128,15 @@ class Recommender:
         values = np.clip(np.array([p[1] for p in pairs], dtype=np.float32), 0.5, 5.0)
 
         p, bu = self.user_vector(rated_idx, values)
-        scores = self.mu + bu + self.bi + self.Q @ p
+        predicted = self.mu + bu + self.bi + self.Q @ p
+        # Rank by predicted rating plus a small popularity prior (tuned on validation data).
+        scores = predicted + self.popularity_weight * np.log1p(self.counts)
         scores[self.counts < min_ratings] = -np.inf
         scores[rated_idx] = -np.inf
 
         top = np.argsort(-scores, kind="stable")[:limit]
         return [
-            {**self.movie(int(i)), "predicted": round(float(np.clip(scores[i], 0.5, 5.0)), 2)}
+            {**self.movie(int(i)), "predicted": round(float(np.clip(predicted[i], 0.5, 5.0)), 2)}
             for i in top
             if np.isfinite(scores[i])
         ]

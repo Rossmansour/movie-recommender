@@ -97,6 +97,8 @@ def test_api_recommend(handler):
     assert status == 200
     assert body["sessionId"]
     assert body["movies"]
+    assert [b["movie"]["movieId"] for b in body["because"]] == [1, 2]  # only movies rated 4+
+    assert all(b["similar"] for b in body["because"])
 
 
 def test_api_search_and_similar(handler):

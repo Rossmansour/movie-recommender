@@ -4,8 +4,8 @@ Description: Movie recommender. Lambda + API Gateway serve a matrix factorizatio
 
 Globals:
   Function:
-    Runtime: python3.12
-    Architectures: [arm64]
+    Runtime: python3.13
+    Architectures: [x86_64]
     MemorySize: 512
     Timeout: 10
 

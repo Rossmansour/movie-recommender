@@ -133,9 +133,13 @@ def handler(event, context=None):
         if method == "POST" and path == "/api/recommend":
             ratings = parse_ratings(event.get("body"))
             recs = model.recommend(ratings, limit=12)
+            # "Because you liked X" rows for the visitor's favorite movies.
+            favorites = sorted((m for m, r in ratings.items() if r >= 4 and m in model.index),
+                               key=lambda m: -ratings[m])[:3]
+            because = [{"movie": model.movie(model.index[m]), "similar": model.similar(m, limit=6)} for m in favorites]
             session_id = str(uuid.uuid4())
             log_session(session_id, ratings, recs)
-            return respond(200, {"sessionId": session_id, "movies": recs})
+            return respond(200, {"sessionId": session_id, "movies": recs, "because": because})
 
         return respond(404, {"error": "Not found"})
     except ValueError as exc:

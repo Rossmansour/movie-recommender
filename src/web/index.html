@@ -58,6 +58,7 @@
   <section id="recsSection" hidden>
     <h2 id="recsTitle">Recommended for you</h2>
     <div class="grid" id="recs"></div>
+    <div id="because"></div>
   </section>
 
   <section>
@@ -147,6 +148,7 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.search')) $(
 
 function showList(title, movies, kind) {
   $('recsTitle').textContent = title;
+  if (kind !== 'recs') $('because').innerHTML = '';
   $('recs').innerHTML = movies.map((m) => card(m,
     (kind === 'recs' ? `<div class="pred">Predicted: <b>${m.predicted.toFixed(1)} ★</b></div>` : `<div class="pred">Similarity: <b>${m.similarity.toFixed(2)}</b></div>`) +
     `<button class="like" data-like="${m.movieId}">More like this</button>`)).join('');
@@ -158,11 +160,14 @@ function showList(title, movies, kind) {
 $('go').addEventListener('click', async () => {
   $('go').disabled = true;
   try {
-    const { movies } = await api('/api/recommend', {
+    const { movies, because } = await api('/api/recommend', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ratings: Object.fromEntries(ratings) }),
     });
     showList('Recommended for you', movies, 'recs');
+    $('because').innerHTML = because.map((b) => `<h2>Because you liked ${esc(b.movie.title)}</h2>
+      <div class="grid">${b.similar.map((m) => card(m, `<div class="pred">Similarity: <b>${m.similarity.toFixed(2)}</b></div>`)).join('')}</div>`).join('');
+    refresh();
   } catch (err) {
     $('recsSection').hidden = false;
     $('recs').innerHTML = `<p class="error">${esc(err.message)}</p>`;

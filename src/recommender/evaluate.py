@@ -69,3 +69,14 @@ def popularity_scorer(train: Ratings):
 
 def model_scorer(model):
     return lambda u, items: model.predict(np.full(len(items), u, dtype=np.int32), items)
+
+
+def blended_scorer(model, train: Ratings, popularity_weight: float):
+    """Predicted rating plus a small boost for widely watched movies.
+
+    Rating models rank by "how much would you like it if you watched it", but
+    people mostly watch well-known movies, so a little popularity prior helps
+    top-10 lists. The weight is chosen on validation data.
+    """
+    boost = popularity_weight * np.log1p(np.bincount(train.items, minlength=train.n_items))
+    return lambda u, items: model.predict(np.full(len(items), u, dtype=np.int32), items) + boost[items]
