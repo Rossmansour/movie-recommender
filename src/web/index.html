@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Movie Recommender</title>
+  <style>
+    :root { --bg:#f6f7fb; --card:#fff; --text:#18202c; --muted:#5b6778; --border:#dfe4ee; --blue:#1f6feb; --star:#f5a524; --chip:#eef2f9; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#0d1117; --card:#161b22; --text:#e6edf3; --muted:#9aa6b4; --border:#2a3240; --blue:#4c8dff; --chip:#1f2733; }
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 980px; margin: 0 auto; padding: 32px 16px 64px; }
+    h1 { margin: 0; font-size: clamp(26px, 5vw, 36px); letter-spacing: -0.02em; }
+    .sub { color: var(--muted); margin: 6px 0 24px; }
+    .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; position: sticky; top: 0; z-index: 5; padding: 12px 0; background: var(--bg); }
+    .search { position: relative; flex: 1 1 260px; }
+    input { width:100%; padding:11px 14px; font-size:16px; border:1px solid var(--border); border-radius:10px; background:var(--card); color:var(--text); }
+    .results { position:absolute; left:0; right:0; top:calc(100% + 4px); background:var(--card); border:1px solid var(--border); border-radius:10px; overflow:hidden; box-shadow:0 10px 30px rgb(0 0 0 / 15%); }
+    .results button { display:block; width:100%; text-align:left; padding:10px 14px; border:0; background:none; color:var(--text); font-size:15px; cursor:pointer; }
+    .results button:hover, .results button:focus { background:var(--chip); }
+    .go { padding:11px 18px; border:0; border-radius:10px; background:var(--blue); color:#fff; font-weight:700; font-size:16px; cursor:pointer; }
+    .go:disabled { opacity:.5; cursor:not-allowed; }
+    .count { color: var(--muted); font-size: 14px; }
+    h2 { font-size: 18px; margin: 28px 0 12px; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+    .movie { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:8px; }
+    .movie.rated { border-color: var(--star); }
+    .title { font-weight: 650; line-height: 1.3; }
+    .genres { color: var(--muted); font-size: 13px; }
+    .stars { display:flex; gap:2px; }
+    .stars button { border:0; background:none; padding:2px; font-size:22px; line-height:1; color:var(--border); cursor:pointer; }
+    .stars button.on { color: var(--star); }
+    .pred { font-size: 14px; color: var(--muted); }
+    .pred b { color: var(--text); }
+    .like { font-size: 13px; border:1px solid var(--border); background:var(--chip); color:var(--text); border-radius:8px; padding:4px 8px; cursor:pointer; align-self:flex-start; }
+    .msg { color: var(--muted); }
+    .error { color: #d14343; }
+    footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
+    footer a { color: var(--blue); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>🎬 Movie Recommender</h1>
+  <p class="sub">Rate a few movies you've seen. A matrix factorization model I trained works out your taste and recommends what to watch next.</p>
+
+  <div class="bar">
+    <div class="search">
+      <input id="q" placeholder="Search for a movie to rate…" autocomplete="off" aria-label="Search movies">
+      <div class="results" id="results" hidden></div>
+    </div>
+    <button class="go" id="go" disabled>Recommend</button>
+    <span class="count" id="count">Rate at least 3 movies</span>
+  </div>
+
+  <section id="recsSection" hidden>
+    <h2 id="recsTitle">Recommended for you</h2>
+    <div class="grid" id="recs"></div>
+  </section>
+
+  <section>
+    <h2>Popular movies to rate</h2>
+    <div class="grid" id="popular"><p class="msg">Loading…</p></div>
+  </section>
+
+  <footer>Data: <a href="https://grouplens.org/datasets/movielens/" target="_blank" rel="noopener">MovieLens</a> by GroupLens Research. Runs on AWS Lambda.</footer>
+</main>
+<script>
+const ratings = new Map();      // movieId -> stars
+const known = new Map();        // movieId -> movie
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
+  return body;
+}
+
+function card(m, extra = '') {
+  known.set(m.movieId, m);
+  const r = ratings.get(m.movieId) || 0;
+  const stars = [1, 2, 3, 4, 5].map((n) =>
+    `<button class="${n <= r ? 'on' : ''}" data-rate="${m.movieId}" data-n="${n}" aria-label="${n} star${n > 1 ? 's' : ''}">★</button>`).join('');
+  return `<div class="movie ${r ? 'rated' : ''}" data-id="${m.movieId}">
+    <div class="title">${esc(m.title)}</div>
+    <div class="genres">${esc(m.genres.join(' · '))}</div>
+    ${extra}
+    <div class="stars">${stars}</div>
+  </div>`;
+}
+
+function refresh() {
+  document.querySelectorAll('.movie').forEach((el) => {
+    const r = ratings.get(Number(el.dataset.id)) || 0;
+    el.classList.toggle('rated', r > 0);
+    el.querySelectorAll('[data-rate]').forEach((b) => b.classList.toggle('on', Number(b.dataset.n) <= r));
+  });
+  $('count').textContent = ratings.size < 3 ? `Rated ${ratings.size} — rate at least 3` : `Rated ${ratings.size} movies`;
+  $('go').disabled = ratings.size < 3;
+}
+
+document.addEventListener('click', async (e) => {
+  const star = e.target.closest('[data-rate]');
+  if (star) {
+    const id = Number(star.dataset.rate), n = Number(star.dataset.n);
+    ratings.get(id) === n ? ratings.delete(id) : ratings.set(id, n);   // click again to clear
+    refresh();
+    return;
+  }
+  const like = e.target.closest('[data-like]');
+  if (like) {
+    const m = known.get(Number(like.dataset.like));
+    showList(`Because you're looking at ${m.title}`, (await api(`/api/movies/${m.movieId}/similar`)).movies, 'similar');
+    return;
+  }
+  const pick = e.target.closest('[data-pick]');
+  if (pick) {
+    const m = known.get(Number(pick.dataset.pick));
+    $('results').hidden = true; $('q').value = '';
+    const grid = $('popular');
+    if (!grid.querySelector(`[data-id="${m.movieId}"]`)) grid.insertAdjacentHTML('afterbegin', card(m));
+    grid.querySelector(`[data-id="${m.movieId}"]`).scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+});
+
+let timer;
+$('q').addEventListener('input', () => {
+  clearTimeout(timer);
+  const q = $('q').value.trim();
+  if (q.length < 2) { $('results').hidden = true; return; }
+  timer = setTimeout(async () => {
+    const { movies } = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    movies.forEach((m) => known.set(m.movieId, m));
+    $('results').innerHTML = movies.length
+      ? movies.map((m) => `<button data-pick="${m.movieId}">${esc(m.title)}</button>`).join('')
+      : '<button disabled>No matches</button>';
+    $('results').hidden = false;
+  }, 200);
+});
+
+$('q').addEventListener('keydown', (e) => { if (e.key === 'Escape') $('results').hidden = true; });
+document.addEventListener('click', (e) => { if (!e.target.closest('.search')) $('results').hidden = true; });
+
+function showList(title, movies, kind) {
+  $('recsTitle').textContent = title;
+  $('recs').innerHTML = movies.map((m) => card(m,
+    (kind === 'recs' ? `<div class="pred">Predicted: <b>${m.predicted.toFixed(1)} ★</b></div>` : `<div class="pred">Similarity: <b>${m.similarity.toFixed(2)}</b></div>`) +
+    `<button class="like" data-like="${m.movieId}">More like this</button>`)).join('');
+  $('recsSection').hidden = false;
+  refresh();
+  $('recsSection').scrollIntoView({ behavior: 'smooth' });
+}
+
+$('go').addEventListener('click', async () => {
+  $('go').disabled = true;
+  try {
+    const { movies } = await api('/api/recommend', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ratings: Object.fromEntries(ratings) }),
+    });
+    showList('Recommended for you', movies, 'recs');
+  } catch (err) {
+    $('recsSection').hidden = false;
+    $('recs').innerHTML = `<p class="error">${esc(err.message)}</p>`;
+  } finally { refresh(); }
+});
+
+api('/api/popular').then(({ movies }) => { $('popular').innerHTML = movies.map((m) => card(m)).join(''); })
+  .catch((err) => { $('popular').innerHTML = `<p class="error">${esc(err.message)}</p>`; });
+</script>
+</body>
+</html>

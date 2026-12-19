@@ -1,0 +1,87 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Movie recommender. Lambda + API Gateway serve a matrix factorization model stored in S3; DynamoDB logs sessions.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 10
+
+Resources:
+  # Private bucket that holds the trained model file.
+  ModelBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  # One item per recommendation session. Old items expire automatically.
+  SessionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: sessionId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: sessionId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  RecommenderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: app.handler
+      Environment:
+        Variables:
+          MODEL_BUCKET: !Ref ModelBucket
+          MODEL_KEY: model.npz
+          TABLE_NAME: !Ref SessionsTable
+      # Least privilege: read the model, write sessions, nothing else.
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref ModelBucket
+        - DynamoDBWritePolicy:
+            TableName: !Ref SessionsTable
+      Events:
+        Root:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /
+            Method: GET
+        ApiRoutes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api/{proxy+}
+            Method: ANY
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+
+Outputs:
+  SiteUrl:
+    Description: Open this to use the recommender
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/"
+  ModelBucketName:
+    Description: Upload artifacts/model.npz here
+    Value: !Ref ModelBucket
+  SessionsTableName:
+    Value: !Ref SessionsTable
