@@ -4,6 +4,8 @@
 
 A movie recommendation engine built **from scratch in NumPy** and deployed **serverless on AWS**.
 
+**Try it live:** https://uzvxfetovd.execute-api.us-east-2.amazonaws.com/
+
 Rate a few movies, and a matrix factorization model works out your taste and recommends what to watch next. No ML libraries and no AI APIs: the training algorithm, evaluation and serving math are written by hand.
 
 ## How it works
